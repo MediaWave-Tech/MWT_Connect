@@ -48,7 +48,7 @@ async function startServer() {
     await ensureDefaultDomains(admin?._id || null);
     startReminderJob();
 
-    const server = app.listen(env.PORT, () => {
+    const server = app.listen(env.PORT, '0.0.0.0', () => {
       console.log(`[API] MWT Connect server running on port ${env.PORT} (${env.NODE_ENV})`);
     });
 
