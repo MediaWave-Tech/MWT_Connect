@@ -27,9 +27,17 @@ export function getStoredAdmin<T = unknown>(): T | null {
   }
 }
 
+function resolveApiBaseUrl(): string {
+  const raw = (import.meta.env.VITE_API_BASE_URL || '/api').trim().replace(/\/+$/, '');
+  if (raw === '/api' || raw.endsWith('/api')) {
+    return raw;
+  }
+  return `${raw}/api`;
+}
+
 export const api = axios.create({
-  baseURL: import.meta.env.VITE_API_BASE_URL || '/api',
-  timeout: 15000,
+  baseURL: resolveApiBaseUrl(),
+  timeout: 60000,
   headers: {
     'Content-Type': 'application/json',
   },

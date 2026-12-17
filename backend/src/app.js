@@ -21,13 +21,14 @@ app.set('trust proxy', 1);
 app.use(helmet());
 
 const allowedOrigins = env.CORS_ORIGIN.split(',')
-  .map((origin) => origin.trim())
+  .map((origin) => origin.trim().replace(/\/+$/, ''))
   .filter(Boolean);
 
 app.use(
   cors({
     origin(origin, callback) {
-      if (!origin || allowedOrigins.includes(origin)) {
+      const normalizedOrigin = origin ? origin.replace(/\/+$/, '') : origin;
+      if (!normalizedOrigin || allowedOrigins.includes('*') || allowedOrigins.includes(normalizedOrigin)) {
         return callback(null, true);
       }
       return callback(new Error('Origin not allowed by CORS'));
@@ -68,6 +69,15 @@ if (env.NODE_ENV === 'production' && env.SERVE_FRONTEND) {
       res.sendFile(path.join(frontendDist, 'index.html'));
     });
   }
+} else {
+  app.get('/', (_req, res) => {
+    res.status(200).json({
+      success: true,
+      service: 'MWT Connect API',
+      status: 'running',
+      health: '/api/health',
+    });
+  });
 }
 
 app.use(notFoundHandler);
