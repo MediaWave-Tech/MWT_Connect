@@ -19,6 +19,68 @@ export function computeInternStatus(startDate, endDate, referenceDate = new Date
   return 'Active';
 }
 
+export function computeFeeStatus(totalFees = 0, feesPaid = 0) {
+  const total = Number(totalFees || 0);
+  const paid = Number(feesPaid || 0);
+  if (total <= 0) {
+    return paid > 0 ? 'Paid' : 'No Fee';
+  }
+  if (paid <= 0) {
+    return 'Unpaid';
+  }
+  if (paid >= total) {
+    return 'Paid';
+  }
+  return 'Partial';
+}
+
+const feePaymentEntrySchema = new mongoose.Schema(
+  {
+    amount: {
+      type: Number,
+      required: true,
+      min: 0.01,
+    },
+    paidAt: {
+      type: Date,
+      default: Date.now,
+    },
+    paymentMethod: {
+      type: String,
+      trim: true,
+      maxlength: 60,
+      default: 'UPI',
+    },
+    note: {
+      type: String,
+      trim: true,
+      maxlength: 500,
+      default: '',
+    },
+    recordedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Admin',
+      default: null,
+    },
+  },
+  { _id: true }
+);
+
+const feeAdjustmentSchema = new mongoose.Schema(
+  {
+    previousFees: { type: Number, required: true, min: 0 },
+    newFees: { type: Number, required: true, min: 0 },
+    reason: { type: String, trim: true, maxlength: 500, default: 'Fee structure updated' },
+    adjustedAt: { type: Date, default: Date.now },
+    adjustedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Admin',
+      default: null,
+    },
+  },
+  { _id: true }
+);
+
 const statusHistorySchema = new mongoose.Schema(
   {
     status: {
@@ -124,6 +186,29 @@ const internSchema = new mongoose.Schema(
       maxlength: 1000,
       default: '',
     },
+    totalFees: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    feesPaid: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    pendingFees: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    feePayments: {
+      type: [feePaymentEntrySchema],
+      default: [],
+    },
+    feeAdjustments: {
+      type: [feeAdjustmentSchema],
+      default: [],
+    },
     statusHistory: {
       type: [statusHistorySchema],
       default: [],
@@ -147,5 +232,6 @@ internSchema.index({ collegeName: 1 });
 internSchema.index({ department: 1 });
 internSchema.index({ city: 1 });
 internSchema.index({ registrationDate: -1 });
+internSchema.index({ totalFees: 1, pendingFees: 1 });
 
 export const Intern = mongoose.model('Intern', internSchema);

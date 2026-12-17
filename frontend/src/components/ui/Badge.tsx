@@ -32,17 +32,21 @@ export function getStatusBadgeVariant(status: string): BadgeVariant {
     case 'Active':
     case 'In Progress':
     case 'Issued':
+    case 'Paid':
       return 'emerald';
     case 'Expiring Soon':
     case 'On Hold':
+    case 'Partial':
       return 'amber';
     case 'Upcoming':
     case 'Planning':
       return 'blue';
     case 'Completed':
+    case 'No Fee':
       return 'neutral';
     case 'Cancelled':
     case 'Not Issued':
+    case 'Unpaid':
       return 'red';
     default:
       return 'neutral';

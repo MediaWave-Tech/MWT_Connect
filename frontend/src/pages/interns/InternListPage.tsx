@@ -6,6 +6,7 @@ import {
   Eye,
   Filter,
   GraduationCap,
+  IndianRupee,
   Plus,
   RotateCcw,
   Search,
@@ -33,7 +34,10 @@ import {
   type InternRecord,
 } from '../../services/intern.service';
 import { downloadAuthenticatedExport } from '../../utils/exportUtils';
-import { formatDateIST } from '../../utils/formatters';
+import { formatDateIST, formatINR } from '../../utils/formatters';
+import { FEE_STATUSES } from '../../validations/intern.schema';
+import { InternFeeAdjustModal } from './InternFeeAdjustModal';
+import { InternFeePaymentModal } from './InternFeePaymentModal';
 import { InternFormModal } from './InternFormModal';
 
 const INTERN_COLUMNS: ColumnDef[] = [
@@ -44,6 +48,10 @@ const INTERN_COLUMNS: ColumnDef[] = [
   { key: 'domain', label: 'Domain' },
   { key: 'department', label: 'Department' },
   { key: 'city', label: 'City' },
+  { key: 'totalFees', label: 'Full Fees' },
+  { key: 'feesPaid', label: 'Paid Fees' },
+  { key: 'pendingFees', label: 'Pending Fees' },
+  { key: 'feeStatus', label: 'Fee Status' },
   { key: 'startDate', label: 'Start Date' },
   { key: 'endDate', label: 'End Date' },
   { key: 'durationDays', label: 'Duration' },
@@ -58,6 +66,7 @@ interface InternFiltersState {
   academicYear: string;
   city: string;
   status: string;
+  feeStatus: string;
   startFrom: string;
   startTo: string;
   endFrom: string;
@@ -73,6 +82,7 @@ const EMPTY_FILTERS: InternFiltersState = {
   academicYear: '',
   city: '',
   status: '',
+  feeStatus: '',
   startFrom: '',
   startTo: '',
   endFrom: '',
@@ -104,6 +114,8 @@ export function InternListPage() {
 
   const [formOpen, setFormOpen] = useState(false);
   const [editingIntern, setEditingIntern] = useState<InternRecord | null>(null);
+  const [paymentTarget, setPaymentTarget] = useState<InternRecord | null>(null);
+  const [adjustTarget, setAdjustTarget] = useState<InternRecord | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<InternRecord | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
 
@@ -124,6 +136,7 @@ export function InternListPage() {
       academicYear: filters.academicYear || undefined,
       city: filters.city || undefined,
       status: filters.status || undefined,
+      feeStatus: filters.feeStatus || undefined,
       startFrom: filters.startFrom || undefined,
       startTo: filters.startTo || undefined,
       endFrom: filters.endFrom || undefined,
@@ -394,6 +407,19 @@ export function InternListPage() {
                   </option>
                 ))}
               </Select>
+
+              <Select
+                label="Fee Status"
+                value={filters.feeStatus}
+                onChange={(e) => updateFilter('feeStatus', e.target.value)}
+              >
+                <option value="">All Fee Statuses</option>
+                {FEE_STATUSES.map((fs) => (
+                  <option key={fs} value={fs}>
+                    {fs}
+                  </option>
+                ))}
+              </Select>
             </div>
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-6">
@@ -544,6 +570,47 @@ export function InternListPage() {
                       />
                     </th>
                   )}
+                  {isColVisible('totalFees') && (
+                    <th className="px-4 py-3 text-right">
+                      <SortableHeader
+                        label="Full Fees"
+                        field="totalFees"
+                        sortBy={sortBy}
+                        sortOrder={sortOrder}
+                        onSort={handleSort}
+                        align="right"
+                      />
+                    </th>
+                  )}
+                  {isColVisible('feesPaid') && (
+                    <th className="px-4 py-3 text-right">
+                      <SortableHeader
+                        label="Paid"
+                        field="feesPaid"
+                        sortBy={sortBy}
+                        sortOrder={sortOrder}
+                        onSort={handleSort}
+                        align="right"
+                      />
+                    </th>
+                  )}
+                  {isColVisible('pendingFees') && (
+                    <th className="px-4 py-3 text-right">
+                      <SortableHeader
+                        label="Pending"
+                        field="pendingFees"
+                        sortBy={sortBy}
+                        sortOrder={sortOrder}
+                        onSort={handleSort}
+                        align="right"
+                      />
+                    </th>
+                  )}
+                  {isColVisible('feeStatus') && (
+                    <th className="px-4 py-3 font-semibold uppercase tracking-wider text-slate-500">
+                      Fee Status
+                    </th>
+                  )}
                   {isColVisible('startDate') && (
                     <th className="px-4 py-3">
                       <SortableHeader
@@ -627,6 +694,26 @@ export function InternListPage() {
                     {isColVisible('city') && (
                       <td className="px-4 py-3.5 text-xs text-slate-600">{intern.city}</td>
                     )}
+                    {isColVisible('totalFees') && (
+                      <td className="px-4 py-3.5 text-right text-xs font-medium text-slate-800 whitespace-nowrap">
+                        {formatINR(intern.totalFees)}
+                      </td>
+                    )}
+                    {isColVisible('feesPaid') && (
+                      <td className="px-4 py-3.5 text-right text-xs font-medium text-emerald-700 whitespace-nowrap">
+                        {formatINR(intern.feesPaid)}
+                      </td>
+                    )}
+                    {isColVisible('pendingFees') && (
+                      <td className="px-4 py-3.5 text-right text-xs font-semibold text-amber-700 whitespace-nowrap">
+                        {formatINR(intern.pendingFees)}
+                      </td>
+                    )}
+                    {isColVisible('feeStatus') && (
+                      <td className="px-4 py-3.5 whitespace-nowrap">
+                        <Badge variant={getStatusBadgeVariant(intern.feeStatus)}>{intern.feeStatus}</Badge>
+                      </td>
+                    )}
                     {isColVisible('startDate') && (
                       <td className="px-4 py-3.5 text-xs text-slate-600 whitespace-nowrap">
                         {formatDateIST(intern.startDate)}
@@ -649,6 +736,16 @@ export function InternListPage() {
                     )}
                     <td className="px-4 py-3.5 text-right whitespace-nowrap">
                       <div className="inline-flex items-center gap-1">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => setPaymentTarget(intern)}
+                          aria-label="Record fee payment"
+                          title="Record Fee Payment"
+                          className="text-emerald-700 hover:bg-emerald-50"
+                        >
+                          <IndianRupee className="h-3.5 w-3.5" />
+                        </Button>
                         <Link to={`/interns/${intern.id}`}>
                           <Button variant="ghost" size="sm" aria-label="View intern details" title="View">
                             <Eye className="h-3.5 w-3.5" />
@@ -706,6 +803,23 @@ export function InternListPage() {
         }}
         domains={domains}
         editingIntern={editingIntern}
+      />
+
+      <InternFeePaymentModal
+        open={Boolean(paymentTarget)}
+        onClose={() => setPaymentTarget(null)}
+        onSaved={loadInterns}
+        onOpenAdjustFees={() => {
+          if (paymentTarget) setAdjustTarget(paymentTarget);
+        }}
+        intern={paymentTarget}
+      />
+
+      <InternFeeAdjustModal
+        open={Boolean(adjustTarget)}
+        onClose={() => setAdjustTarget(null)}
+        onSaved={loadInterns}
+        intern={adjustTarget}
       />
 
       <ConfirmDialog

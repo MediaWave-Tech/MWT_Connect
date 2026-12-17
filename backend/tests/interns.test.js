@@ -210,4 +210,119 @@ describe('Phase 3: Domain & Intern Management APIs', () => {
       .set('Authorization', `Bearer ${authToken}`);
     expect(afterDel.status).toBe(404);
   });
+
+  it('tracks dynamic intern fees, paid/pending balances, received method, IST date/time, and adjustments', async () => {
+    const domainsRes = await request(app)
+      .get('/api/domains?activeOnly=true')
+      .set('Authorization', `Bearer ${authToken}`);
+    const jseDomainId = domainsRes.body.data.domains.find(
+      (d) => d.name === 'Junior Software Engineer'
+    ).id;
+
+    const todayStr = toISTDateString(new Date());
+    const futureStr = toISTDateString(addDaysIST(new Date(), 30));
+
+    // Reject initial paid fees > totalFees
+    const overInitial = await request(app)
+      .post('/api/interns')
+      .set('Authorization', `Bearer ${authToken}`)
+      .send({
+        studentName: 'Priya Sharma',
+        mobileNumber: '9876543211',
+        email: 'priya@college.edu',
+        collegeName: 'NIT Trichy',
+        academicYear: 'Final Year',
+        department: 'CSE',
+        domain: jseDomainId,
+        city: 'Chennai',
+        startDate: todayStr,
+        endDate: futureStr,
+        totalFees: 5000,
+        feesPaid: 6000,
+      });
+    expect(overInitial.status).toBe(400);
+
+    // Create intern with full fees 10000 and initial payment 4000 via UPI + IST datetime
+    const createRes = await request(app)
+      .post('/api/interns')
+      .set('Authorization', `Bearer ${authToken}`)
+      .send({
+        studentName: 'Priya Sharma',
+        mobileNumber: '9876543211',
+        email: 'priya@college.edu',
+        collegeName: 'NIT Trichy',
+        academicYear: 'Final Year',
+        department: 'CSE',
+        domain: jseDomainId,
+        city: 'Chennai',
+        startDate: todayStr,
+        endDate: futureStr,
+        totalFees: 10000,
+        feesPaid: 4000,
+        paymentMethod: 'GPay UPI',
+        paidAt: `${todayStr}T14:35:00+05:30`,
+        paymentNote: 'Registration advance',
+      });
+    expect(createRes.status).toBe(201);
+    const created = createRes.body.data.intern;
+    expect(created.totalFees).toBe(10000);
+    expect(created.feesPaid).toBe(4000);
+    expect(created.pendingFees).toBe(6000);
+    expect(created.feeStatus).toBe('Partial');
+    expect(created.feePayments).toHaveLength(1);
+    expect(created.feePayments[0].paymentMethod).toBe('GPay UPI');
+
+    // Overpayment beyond pending balance rejected
+    const overPay = await request(app)
+      .post(`/api/interns/${created.id}/fee-payments`)
+      .set('Authorization', `Bearer ${authToken}`)
+      .send({
+        amount: 7000,
+        paymentMethod: 'Cash',
+        paidAt: `${todayStr}T15:00:00+05:30`,
+      });
+    expect(overPay.status).toBe(400);
+
+    // Adjust total fees to 12000
+    const adjustRes = await request(app)
+      .patch(`/api/interns/${created.id}/fees`)
+      .set('Authorization', `Bearer ${authToken}`)
+      .send({ totalFees: 12000, reason: 'Added advanced module' });
+    expect(adjustRes.status).toBe(200);
+    expect(adjustRes.body.data.intern.pendingFees).toBe(8000);
+    expect(adjustRes.body.data.intern.feeAdjustments).toHaveLength(1);
+
+    // Record remaining 8000 installment
+    const payRes = await request(app)
+      .post(`/api/interns/${created.id}/fee-payments`)
+      .set('Authorization', `Bearer ${authToken}`)
+      .send({
+        amount: 8000,
+        paymentMethod: 'HDFC NEFT',
+        paidAt: `${todayStr}T16:10:00+05:30`,
+        note: 'Final settlement',
+      });
+    expect(payRes.status).toBe(200);
+    expect(payRes.body.data.intern.feesPaid).toBe(12000);
+    expect(payRes.body.data.intern.pendingFees).toBe(0);
+    expect(payRes.body.data.intern.feeStatus).toBe('Paid');
+    expect(payRes.body.data.intern.feePayments).toHaveLength(2);
+
+    // Filter by feeStatus=Paid
+    const paidList = await request(app)
+      .get('/api/interns?feeStatus=Paid')
+      .set('Authorization', `Bearer ${authToken}`);
+    expect(paidList.status).toBe(200);
+    expect(paidList.body.data.interns).toHaveLength(1);
+
+    // Delete second payment entry -> reverts paid balance to 4000 and status to Partial
+    const secondPaymentId = payRes.body.data.intern.feePayments[1].id;
+    const delPayRes = await request(app)
+      .delete(`/api/interns/${created.id}/fee-payments/${secondPaymentId}`)
+      .set('Authorization', `Bearer ${authToken}`);
+    expect(delPayRes.status).toBe(200);
+    expect(delPayRes.body.data.intern.feesPaid).toBe(4000);
+    expect(delPayRes.body.data.intern.pendingFees).toBe(8000);
+    expect(delPayRes.body.data.intern.feeStatus).toBe('Partial');
+  });
 });

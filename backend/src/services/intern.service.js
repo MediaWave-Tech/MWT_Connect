@@ -1,4 +1,4 @@
-import { Intern, computeInternStatus } from '../models/Intern.js';
+import { Intern, computeFeeStatus, computeInternStatus } from '../models/Intern.js';
 import { InternshipDomain } from '../models/InternshipDomain.js';
 import { ApiError } from '../utils/ApiError.js';
 import {
@@ -34,6 +34,9 @@ async function generateInternCode() {
 
 function formatInternRecord(doc, referenceDate = new Date()) {
   const liveStatus = computeInternStatus(doc.startDate, doc.endDate, referenceDate);
+  const totalFees = Number(doc.totalFees || 0);
+  const feesPaid = Number(doc.feesPaid || 0);
+  const pendingFees = Math.max(0, Number((totalFees - feesPaid).toFixed(2)));
   return {
     id: String(doc._id),
     internCode: doc.internCode,
@@ -58,6 +61,24 @@ function formatInternRecord(doc, referenceDate = new Date()) {
     status: liveStatus,
     certificateStatus: doc.certificateStatus,
     notes: doc.notes,
+    totalFees,
+    feesPaid,
+    pendingFees,
+    feeStatus: computeFeeStatus(totalFees, feesPaid),
+    feePayments: (doc.feePayments || []).map((p) => ({
+      id: String(p._id),
+      amount: p.amount,
+      paidAt: p.paidAt,
+      paymentMethod: p.paymentMethod || 'UPI',
+      note: p.note || '',
+    })),
+    feeAdjustments: (doc.feeAdjustments || []).map((adj) => ({
+      id: String(adj._id),
+      previousFees: adj.previousFees,
+      newFees: adj.newFees,
+      reason: adj.reason || '',
+      adjustedAt: adj.adjustedAt,
+    })),
     statusHistory: doc.statusHistory || [],
     createdAt: doc.createdAt,
     updatedAt: doc.updatedAt,
@@ -154,6 +175,26 @@ export function buildInternFilterQuery(query, referenceDate = new Date()) {
     }
   }
 
+  if (query.feeStatus && String(query.feeStatus).trim()) {
+    const feeStatus = String(query.feeStatus).trim();
+    const andClauses = filter.$and || [];
+    if (feeStatus === 'No Fee') {
+      andClauses.push({ $or: [{ totalFees: { $lte: 0 } }, { totalFees: { $exists: false } }] });
+    } else if (feeStatus === 'Paid') {
+      andClauses.push({ totalFees: { $gt: 0 }, pendingFees: { $lte: 0 } });
+    } else if (feeStatus === 'Unpaid') {
+      andClauses.push({
+        totalFees: { $gt: 0 },
+        $or: [{ feesPaid: { $lte: 0 } }, { feesPaid: { $exists: false } }],
+      });
+    } else if (feeStatus === 'Partial') {
+      andClauses.push({ totalFees: { $gt: 0 }, feesPaid: { $gt: 0 }, pendingFees: { $gt: 0 } });
+    }
+    if (andClauses.length > 0) {
+      filter.$and = andClauses;
+    }
+  }
+
   return filter;
 }
 
@@ -169,6 +210,9 @@ const ALLOWED_SORT_FIELDS = {
   durationDays: 'durationDays',
   registrationDate: 'registrationDate',
   status: 'status',
+  totalFees: 'totalFees',
+  feesPaid: 'feesPaid',
+  pendingFees: 'pendingFees',
 };
 
 export async function exportInterns(query = {}) {
@@ -258,6 +302,13 @@ export async function createIntern(payload, adminId) {
   const durationDays = diffDaysIST(startDate, endDate) + 1;
   const status = computeInternStatus(startDate, endDate);
   const internCode = await generateInternCode();
+  const totalFees = Number(payload.totalFees || 0);
+  const feesPaid = Number(payload.feesPaid || 0);
+  if (feesPaid > totalFees) {
+    throw new ApiError(400, 'Initial paid fees cannot exceed total fees', 'PAYMENT_EXCEEDS_FEES');
+  }
+  const pendingFees = Math.max(0, Number((totalFees - feesPaid).toFixed(2)));
+  const initialPaidAt = payload.paidAt ? new Date(payload.paidAt) : new Date();
 
   const intern = await Intern.create({
     internCode,
@@ -276,6 +327,21 @@ export async function createIntern(payload, adminId) {
     status,
     certificateStatus: payload.certificateStatus || 'Not Issued',
     notes: payload.notes || '',
+    totalFees,
+    feesPaid,
+    pendingFees,
+    feePayments:
+      feesPaid > 0
+        ? [
+            {
+              amount: feesPaid,
+              paidAt: initialPaidAt,
+              paymentMethod: payload.paymentMethod || 'UPI',
+              note: payload.paymentNote || 'Initial fee payment at registration',
+              recordedBy: adminId,
+            },
+          ]
+        : [],
     statusHistory: [
       {
         status,
@@ -294,7 +360,7 @@ export async function createIntern(payload, adminId) {
     entityId: intern._id,
     entityLabel: `${intern.studentName} (${intern.internCode})`,
     description: `Registered intern ${intern.studentName} in ${domain.name}`,
-    metadata: { internCode: intern.internCode, domain: domain.name, durationDays },
+    metadata: { internCode: intern.internCode, domain: domain.name, durationDays, totalFees, feesPaid },
     performedBy: adminId,
   });
 
@@ -321,6 +387,19 @@ export async function updateIntern(id, payload, adminId) {
     throw new ApiError(400, 'Internship end date cannot be earlier than start date', 'INVALID_DATE_RANGE');
   }
 
+  const currentPaid = Number(intern.feesPaid || 0);
+  const currentTotalFees = Number(intern.totalFees || 0);
+  const nextTotalFees =
+    payload.totalFees !== undefined ? Number(payload.totalFees) : currentTotalFees;
+
+  if (nextTotalFees < currentPaid) {
+    throw new ApiError(
+      400,
+      `Total fees (₹${nextTotalFees}) cannot be lower than already paid amount (₹${currentPaid}).`,
+      'FEES_BELOW_PAID'
+    );
+  }
+
   const durationDays = diffDaysIST(startDate, endDate) + 1;
   const newStatus = computeInternStatus(startDate, endDate);
   const previousStatus = intern.status;
@@ -340,6 +419,18 @@ export async function updateIntern(id, payload, adminId) {
   intern.certificateStatus = payload.certificateStatus || intern.certificateStatus;
   intern.notes = payload.notes ?? '';
 
+  if (nextTotalFees !== currentTotalFees) {
+    intern.feeAdjustments.push({
+      previousFees: currentTotalFees,
+      newFees: nextTotalFees,
+      reason: payload.feeAdjustmentReason || 'Updated via intern profile',
+      adjustedAt: new Date(),
+      adjustedBy: adminId,
+    });
+  }
+  intern.totalFees = nextTotalFees;
+  intern.pendingFees = Math.max(0, Number((nextTotalFees - currentPaid).toFixed(2)));
+
   if (previousStatus !== newStatus) {
     intern.statusHistory.push({
       status: newStatus,
@@ -357,7 +448,140 @@ export async function updateIntern(id, payload, adminId) {
     entityId: intern._id,
     entityLabel: `${intern.studentName} (${intern.internCode})`,
     description: `Updated intern profile for ${intern.studentName}`,
-    metadata: { status: newStatus, durationDays },
+    metadata: { status: newStatus, durationDays, totalFees: intern.totalFees, feesPaid: intern.feesPaid },
+    performedBy: adminId,
+  });
+
+  return formatInternRecord(intern.toObject());
+}
+
+export async function recordInternFeePayment(id, payload, adminId) {
+  const intern = await Intern.findById(id);
+  if (!intern) {
+    throw new ApiError(404, 'Intern record not found', 'INTERN_NOT_FOUND');
+  }
+
+  const totalFees = Number(intern.totalFees || 0);
+  const currentPaid = Number(intern.feesPaid || 0);
+  const currentPending = Math.max(0, Number((totalFees - currentPaid).toFixed(2)));
+  const newTotalPaid = Number((currentPaid + payload.amount).toFixed(2));
+
+  if (newTotalPaid > totalFees) {
+    throw new ApiError(
+      400,
+      `Payment of ₹${payload.amount} exceeds pending fees balance of ₹${currentPending}. Update total fees first if the fee structure changed.`,
+      'PAYMENT_EXCEEDS_FEES'
+    );
+  }
+
+  intern.feesPaid = newTotalPaid;
+  intern.pendingFees = Math.max(0, Number((totalFees - newTotalPaid).toFixed(2)));
+  intern.feePayments.push({
+    amount: payload.amount,
+    paidAt: payload.paidAt ? new Date(payload.paidAt) : new Date(),
+    paymentMethod: payload.paymentMethod,
+    note: payload.note || '',
+    recordedBy: adminId,
+  });
+
+  await intern.save();
+  await intern.populate('domain', 'name isActive');
+
+  await recordActivity({
+    action: 'INTERN_FEE_PAYMENT_RECORDED',
+    entityType: 'Intern',
+    entityId: intern._id,
+    entityLabel: `${intern.studentName} (${intern.internCode})`,
+    description: `Recorded fee payment of ₹${payload.amount} (${payload.paymentMethod}) for ${intern.studentName}`,
+    metadata: {
+      paymentAmount: payload.amount,
+      paymentMethod: payload.paymentMethod,
+      feesPaid: intern.feesPaid,
+      pendingFees: intern.pendingFees,
+    },
+    performedBy: adminId,
+  });
+
+  return formatInternRecord(intern.toObject());
+}
+
+export async function deleteInternFeePayment(id, paymentId, adminId) {
+  const intern = await Intern.findById(id);
+  if (!intern) {
+    throw new ApiError(404, 'Intern record not found', 'INTERN_NOT_FOUND');
+  }
+
+  const payment = intern.feePayments.id(paymentId);
+  if (!payment) {
+    throw new ApiError(404, 'Fee payment entry not found', 'PAYMENT_NOT_FOUND');
+  }
+
+  const removedAmount = payment.amount;
+  const removedMethod = payment.paymentMethod;
+  payment.deleteOne();
+
+  const recalculatedPaid = Number(
+    intern.feePayments.reduce((sum, entry) => sum + Number(entry.amount || 0), 0).toFixed(2)
+  );
+  const totalFees = Number(intern.totalFees || 0);
+  intern.feesPaid = recalculatedPaid;
+  intern.pendingFees = Math.max(0, Number((totalFees - recalculatedPaid).toFixed(2)));
+
+  await intern.save();
+  await intern.populate('domain', 'name isActive');
+
+  await recordActivity({
+    action: 'INTERN_FEES_ADJUSTED',
+    entityType: 'Intern',
+    entityId: intern._id,
+    entityLabel: `${intern.studentName} (${intern.internCode})`,
+    description: `Removed fee payment entry of ₹${removedAmount} (${removedMethod}) for ${intern.studentName}`,
+    metadata: { removedAmount, feesPaid: intern.feesPaid, pendingFees: intern.pendingFees },
+    performedBy: adminId,
+  });
+
+  return formatInternRecord(intern.toObject());
+}
+
+export async function adjustInternFees(id, { totalFees, reason }, adminId) {
+  const intern = await Intern.findById(id);
+  if (!intern) {
+    throw new ApiError(404, 'Intern record not found', 'INTERN_NOT_FOUND');
+  }
+
+  const currentPaid = Number(intern.feesPaid || 0);
+  if (totalFees < currentPaid) {
+    throw new ApiError(
+      400,
+      `New total fees (₹${totalFees}) cannot be lower than already paid amount (₹${currentPaid}).`,
+      'FEES_BELOW_PAID'
+    );
+  }
+
+  const previousFees = Number(intern.totalFees || 0);
+  if (previousFees !== totalFees) {
+    intern.feeAdjustments.push({
+      previousFees,
+      newFees: totalFees,
+      reason: reason || 'Fee structure updated',
+      adjustedAt: new Date(),
+      adjustedBy: adminId,
+    });
+  }
+
+  intern.totalFees = totalFees;
+  intern.pendingFees = Math.max(0, Number((totalFees - currentPaid).toFixed(2)));
+
+  await intern.save();
+  await intern.populate('domain', 'name isActive');
+
+  await recordActivity({
+    action: 'INTERN_FEES_ADJUSTED',
+    entityType: 'Intern',
+    entityId: intern._id,
+    entityLabel: `${intern.studentName} (${intern.internCode})`,
+    description: `Updated total fees for ${intern.studentName} from ₹${previousFees} to ₹${totalFees}`,
+    metadata: { previousFees, newFees: totalFees, reason: reason || '' },
     performedBy: adminId,
   });
 

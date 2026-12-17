@@ -2,11 +2,28 @@ import { api } from './api';
 
 export type InternStatus = 'Upcoming' | 'Active' | 'Expiring Soon' | 'Completed';
 export type CertificateStatus = 'Not Issued' | 'In Progress' | 'Issued';
+export type FeeStatus = 'No Fee' | 'Unpaid' | 'Partial' | 'Paid';
 
 export interface InternStatusHistoryEntry {
   status: InternStatus;
   changedAt: string;
   note: string;
+}
+
+export interface InternFeePaymentEntry {
+  id: string;
+  amount: number;
+  paidAt: string;
+  paymentMethod: string;
+  note: string;
+}
+
+export interface InternFeeAdjustmentEntry {
+  id: string;
+  previousFees: number;
+  newFees: number;
+  reason: string;
+  adjustedAt: string;
 }
 
 export interface InternRecord {
@@ -31,6 +48,12 @@ export interface InternRecord {
   status: InternStatus;
   certificateStatus: CertificateStatus;
   notes: string;
+  totalFees: number;
+  feesPaid: number;
+  pendingFees: number;
+  feeStatus: FeeStatus;
+  feePayments: InternFeePaymentEntry[];
+  feeAdjustments: InternFeeAdjustmentEntry[];
   statusHistory: InternStatusHistoryEntry[];
   createdAt: string;
   updatedAt: string;
@@ -59,6 +82,12 @@ export interface InternPayload {
   endDate: string;
   certificateStatus?: CertificateStatus;
   notes?: string;
+  totalFees?: number;
+  feesPaid?: number;
+  paymentMethod?: string;
+  paidAt?: string;
+  paymentNote?: string;
+  feeAdjustmentReason?: string;
 }
 
 export interface InternFilterOptions {
@@ -100,6 +129,32 @@ export const internService = {
   async update(id: string, payload: InternPayload) {
     const { data } = await api.put<{ success: boolean; data: { intern: InternRecord } }>(
       `/interns/${id}`,
+      payload
+    );
+    return data.data.intern;
+  },
+
+  async recordFeePayment(
+    id: string,
+    payload: { amount: number; paymentMethod: string; paidAt?: string; note?: string }
+  ) {
+    const { data } = await api.post<{ success: boolean; data: { intern: InternRecord } }>(
+      `/interns/${id}/fee-payments`,
+      payload
+    );
+    return data.data.intern;
+  },
+
+  async deleteFeePayment(id: string, paymentId: string) {
+    const { data } = await api.delete<{ success: boolean; data: { intern: InternRecord } }>(
+      `/interns/${id}/fee-payments/${paymentId}`
+    );
+    return data.data.intern;
+  },
+
+  async adjustFees(id: string, payload: { totalFees: number; reason?: string }) {
+    const { data } = await api.patch<{ success: boolean; data: { intern: InternRecord } }>(
+      `/interns/${id}/fees`,
       payload
     );
     return data.data.intern;

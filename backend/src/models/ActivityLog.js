@@ -11,6 +11,8 @@ const activityLogSchema = new mongoose.Schema(
         'PASSWORD_CHANGED',
         'INTERN_CREATED',
         'INTERN_UPDATED',
+        'INTERN_FEE_PAYMENT_RECORDED',
+        'INTERN_FEES_ADJUSTED',
         'INTERN_DELETED',
         'CLIENT_CREATED',
         'CLIENT_UPDATED',
