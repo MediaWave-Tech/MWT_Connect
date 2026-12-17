@@ -5,6 +5,14 @@ import { validateObjectId } from '../middleware/validate.middleware.js';
 
 const router = Router();
 
+// Public cron endpoint (protected by CRON_SECRET when configured on Vercel)
+router.get('/cron', (req, res, next) => {
+  if (process.env.CRON_SECRET && req.headers.authorization !== `Bearer ${process.env.CRON_SECRET}`) {
+    return res.status(401).json({ success: false, message: 'Unauthorized cron invocation' });
+  }
+  return notificationController.syncNotifications(req, res, next);
+});
+
 router.use(requireAuth);
 
 router.get('/', notificationController.listNotifications);

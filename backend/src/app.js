@@ -5,11 +5,14 @@ import cors from 'cors';
 import express from 'express';
 import rateLimit from 'express-rate-limit';
 import helmet from 'helmet';
+import mongoose from 'mongoose';
 import morgan from 'morgan';
+import { connectDB } from './config/db.js';
 import { env } from './config/env.js';
 import { errorHandler, notFoundHandler } from './middleware/error.middleware.js';
 import { sanitizeRequest } from './middleware/sanitize.middleware.js';
 import apiRoutes from './routes/index.js';
+import { ensureDefaultDomains, ensureInitialAdmin } from './services/bootstrap.service.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -49,6 +52,24 @@ const apiLimiter = rateLimit({
   },
 });
 
+let serverlessBootPromise = null;
+async function ensureDatabaseReady() {
+  if (mongoose.connection.readyState === 1) {
+    return;
+  }
+  if (!serverlessBootPromise) {
+    serverlessBootPromise = (async () => {
+      await connectDB();
+      const admin = await ensureInitialAdmin();
+      await ensureDefaultDomains(admin?._id || null);
+    })().catch((err) => {
+      serverlessBootPromise = null;
+      throw err;
+    });
+  }
+  await serverlessBootPromise;
+}
+
 app.use('/api', apiLimiter);
 app.use(express.json({ limit: '1mb' }));
 app.use(express.urlencoded({ extended: true, limit: '1mb' }));
@@ -57,6 +78,15 @@ app.use(sanitizeRequest);
 if (env.NODE_ENV === 'development') {
   app.use(morgan('dev'));
 }
+
+app.use('/api', async (_req, _res, next) => {
+  try {
+    await ensureDatabaseReady();
+    next();
+  } catch (err) {
+    next(err);
+  }
+});
 
 app.use('/api', apiRoutes);
 

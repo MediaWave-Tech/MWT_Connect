@@ -3,7 +3,7 @@ import { connectDB, disconnectDB } from './config/db.js';
 import { startEmbeddedMongo, stopEmbeddedMongo } from './config/embeddedMongo.js';
 import { env } from './config/env.js';
 import { startReminderJob, stopReminderJob } from './jobs/reminder.job.js';
-import { ensureDefaultDomains, ensureInitialAdmin } from './scripts/seed.js';
+import { ensureDefaultDomains, ensureInitialAdmin } from './services/bootstrap.service.js';
 
 function isLocalhostUri(uri) {
   return /^mongodb:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/|$)/i.test(uri);
